@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.env
+.vs/
+.vscode/
+*.log
+chroma_db/

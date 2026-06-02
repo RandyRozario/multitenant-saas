@@ -1,0 +1,53 @@
+services:
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: multitenant-postgres
+    environment:
+      POSTGRES_USER:     saas_admin
+      POSTGRES_PASSWORD: saas_admin_pass
+      POSTGRES_DB:       multitenant_db
+    ports:
+      - "5436:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - saas_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U saas_admin -d multitenant_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: multitenant-api
+    environment:
+      NODE_ENV:     development
+      PORT:         3000
+      DATABASE_URL: postgresql://saas_admin:saas_admin_pass@postgres:5432/multitenant_db
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./src:/app/src
+      - ./prisma:/app/prisma
+      - /app/node_modules
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - saas_network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+    name: multitenant_postgres_data
+
+networks:
+  saas_network:
+    name: multitenant_network
+    driver: bridge

@@ -1,0 +1,178 @@
+// =============================================================================
+// Multi-Tenant SaaS — Prisma Schema
+// File: prisma/schema.prisma
+// =============================================================================
+// Single-Database, Shared-Schema multi-tenancy model.
+// Every business entity table carries a mandatory tenant_id UUID column.
+// PostgreSQL Row-Level Security policies are applied via migrations.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =============================================================================
+// TENANT — The root isolation entity
+// Every other table references this via tenant_id
+// =============================================================================
+model Tenant {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  slug        String   @unique             // URL-safe identifier
+  plan        Plan     @default(STARTER)
+  isActive    Boolean  @default(true)
+  apiKey      String   @unique @default(uuid()) @db.Uuid
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  users       User[]
+  products    Product[]
+  orders      Order[]
+  auditLogs   AuditLog[]
+
+  @@map("tenants")
+}
+
+enum Plan {
+  STARTER
+  GROWTH
+  ENTERPRISE
+}
+
+// =============================================================================
+// USER — Tenant-scoped users
+// tenant_id enforces row-level isolation
+// =============================================================================
+model User {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @db.Uuid             // MANDATORY isolation column
+  email       String
+  name        String
+  role        UserRole @default(MEMBER)
+  passwordHash String
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  orders      Order[]
+
+  // Unique email per tenant (not globally unique — different tenants can share emails)
+  @@unique([tenantId, email])
+  @@index([tenantId])
+  @@map("users")
+}
+
+enum UserRole {
+  OWNER
+  ADMIN
+  MEMBER
+  READONLY
+}
+
+// =============================================================================
+// PRODUCT — Tenant-scoped product catalog
+// =============================================================================
+model Product {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @db.Uuid             // MANDATORY isolation column
+  name        String
+  description String?
+  price       Decimal  @db.Decimal(10, 2)
+  sku         String
+  stock       Int      @default(0)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  orderItems  OrderItem[]
+
+  // Unique SKU per tenant
+  @@unique([tenantId, sku])
+  @@index([tenantId])
+  @@map("products")
+}
+
+// =============================================================================
+// ORDER — Tenant-scoped orders
+// =============================================================================
+model Order {
+  id          String      @id @default(uuid()) @db.Uuid
+  tenantId    String      @db.Uuid             // MANDATORY isolation column
+  userId      String      @db.Uuid
+  status      OrderStatus @default(PENDING)
+  totalAmount Decimal     @db.Decimal(10, 2)
+  notes       String?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  // Relations
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id])
+  items       OrderItem[]
+
+  @@index([tenantId])
+  @@index([tenantId, userId])
+  @@map("orders")
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+// =============================================================================
+// ORDER ITEM — Line items for orders
+// =============================================================================
+model OrderItem {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @db.Uuid             // MANDATORY isolation column
+  orderId     String   @db.Uuid
+  productId   String   @db.Uuid
+  quantity    Int
+  unitPrice   Decimal  @db.Decimal(10, 2)
+  totalPrice  Decimal  @db.Decimal(10, 2)
+
+  // Relations
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product     Product  @relation(fields: [productId], references: [id])
+
+  @@index([tenantId])
+  @@index([orderId])
+  @@map("order_items")
+}
+
+// =============================================================================
+// AUDIT LOG — Immutable audit trail per tenant
+// =============================================================================
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @db.Uuid             // MANDATORY isolation column
+  action      String                        // CREATE, READ, UPDATE, DELETE
+  entityType  String                        // users, products, orders
+  entityId    String?                       // affected record ID
+  actorId     String?                       // user who performed action
+  ipAddress   String?
+  userAgent   String?
+  metadata    Json?                         // additional context
+  createdAt   DateTime @default(now())
+
+  // Relations
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([tenantId, entityType])
+  @@map("audit_logs")
+}
